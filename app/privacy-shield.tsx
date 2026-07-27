@@ -3,6 +3,10 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 
+// 5-minute grace: quick app-switches just uncover; only a longer absence
+// forces Face ID. Kept short so a shoulder-surfer can't wait it out.
+const GRACE_MS = 5 * 60 * 1000;
+
 // Two jobs:
 // 1. Cover the screen the INSTANT the app is backgrounded, so the iOS
 //    app-switcher snapshot (freeze mode) shows a frosted splash, not your
@@ -10,12 +14,14 @@ import { usePathname } from "next/navigation";
 //    in the event handlers — a React setState render happens too late; iOS
 //    snapshots before it paints. We also listen to every backgrounding signal
 //    iOS emits (blur / pagehide / freeze / visibilitychange) to win the race.
-// 2. In the installed PWA (home-screen app): any swipe-away locks — returning
-//    hard-navigates to /lock (clears session -> /login). In a plain browser
-//    tab, tab-switching only covers; the 15-min server TTL backstops.
+// 2. In the installed PWA (home-screen app): returning after >5 min away
+//    hard-navigates to /lock (clears session -> /login) for Face ID; a quicker
+//    return just uncovers. Plain browser tabs only ever cover; the 15-min
+//    server TTL backstops.
 export default function PrivacyShield() {
   const coverRef = useRef<HTMLDivElement>(null);
   const wasHidden = useRef(false);
+  const hiddenAt = useRef<number | null>(null);
   const path = usePathname();
   const onLogin = path === "/login";
 
@@ -35,11 +41,12 @@ export default function PrivacyShield() {
       window.matchMedia("(display-mode: standalone)").matches ||
       (navigator as unknown as { standalone?: boolean }).standalone === true;
 
-    const onLeave = () => { wasHidden.current = true; show(); };
+    const onLeave = () => { wasHidden.current = true; hiddenAt.current = Date.now(); show(); };
     const onReturn = () => {
       if (!wasHidden.current) return;
       wasHidden.current = false;
-      if (standalone) window.location.replace("/lock"); // hard lock on return
+      const away = hiddenAt.current ? Date.now() - hiddenAt.current : 0;
+      if (standalone && away > GRACE_MS) window.location.replace("/lock"); // lock only after grace
       else hide();
     };
     const onVis = () => (document.visibilityState === "hidden" ? onLeave() : onReturn());
