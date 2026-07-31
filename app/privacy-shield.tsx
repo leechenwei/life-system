@@ -22,6 +22,9 @@ export default function PrivacyShield() {
   const coverRef = useRef<HTMLDivElement>(null);
   const wasHidden = useRef(false);
   const hiddenAt = useRef<number | null>(null);
+  // True while the native file/photo/camera picker is open — that backgrounds
+  // the PWA but is an intended in-app action, so don't cover or lock for it.
+  const picking = useRef(false);
   const path = usePathname();
   const onLogin = path === "/login";
 
@@ -41,8 +44,12 @@ export default function PrivacyShield() {
       window.matchMedia("(display-mode: standalone)").matches ||
       (navigator as unknown as { standalone?: boolean }).standalone === true;
 
-    const onLeave = () => { wasHidden.current = true; hiddenAt.current = Date.now(); show(); };
+    const onLeave = () => {
+      if (picking.current) return;                     // file picker open — ignore
+      wasHidden.current = true; hiddenAt.current = Date.now(); show();
+    };
     const onReturn = () => {
+      if (picking.current) { picking.current = false; hide(); return; } // back from picker
       if (!wasHidden.current) return;
       wasHidden.current = false;
       const away = hiddenAt.current ? Date.now() - hiddenAt.current : 0;
@@ -51,6 +58,17 @@ export default function PrivacyShield() {
     };
     const onVis = () => (document.visibilityState === "hidden" ? onLeave() : onReturn());
 
+    // Any click on a file input (incl. programmatic .click() from our compress
+    // flow) means a picker is about to open. Safety timeout clears a stuck flag.
+    const onFileClick = (e: Event) => {
+      const t = e.target as HTMLInputElement | null;
+      if (t && t.tagName === "INPUT" && t.type === "file") {
+        picking.current = true;
+        window.setTimeout(() => { picking.current = false; }, 120000);
+      }
+    };
+
+    document.addEventListener("click", onFileClick, true);
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pagehide", onLeave);
     window.addEventListener("blur", onLeave);          // fires earliest on iOS app-switch
@@ -58,6 +76,7 @@ export default function PrivacyShield() {
     window.addEventListener("pageshow", onReturn);
     window.addEventListener("focus", onReturn);
     return () => {
+      document.removeEventListener("click", onFileClick, true);
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pagehide", onLeave);
       window.removeEventListener("blur", onLeave);
