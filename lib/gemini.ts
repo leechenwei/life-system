@@ -12,6 +12,11 @@
 type Part = { text: string } | { inline_data: { mime_type: string; data: string } };
 type Result = { text: string } | { error: string };
 
+// Baked BytePlus (ModelArk) defaults so the only env var needed to switch is
+// VISION_API_KEY. Override either with VISION_BASE_URL / VISION_MODEL if desired.
+const BYTEPLUS_BASE_URL = "https://ark.ap-southeast.bytepluses.com/api/v3";
+const BYTEPLUS_VISION_MODEL = "seed-1-6-250915"; // ByteDance Seed 1.6 (multimodal)
+
 const GEMINI_MODELS = [
   process.env.GEMINI_MODEL,
   "gemini-2.5-flash",
@@ -20,10 +25,12 @@ const GEMINI_MODELS = [
 ].filter(Boolean) as string[];
 
 async function openAICompatible(parts: Part[]): Promise<Result> {
-  const base = process.env.VISION_BASE_URL!.replace(/\/$/, "");
+  const base = (process.env.VISION_BASE_URL || BYTEPLUS_BASE_URL).replace(/\/$/, "");
   const key = process.env.VISION_API_KEY!;
-  const model = process.env.VISION_MODEL;
-  if (!model) return { error: "VISION_MODEL not set (the vision model id from your provider's console)." };
+  const model = process.env.VISION_MODEL || BYTEPLUS_VISION_MODEL;
+  if (!model || model === "PASTE_MODEL_ID_HERE") {
+    return { error: "Vision model id not set — bake it into lib/gemini.ts or set VISION_MODEL." };
+  }
 
   const content = parts.map((p) =>
     "text" in p
@@ -66,9 +73,10 @@ async function gemini(parts: Part[]): Promise<Result> {
 }
 
 export async function visionGenerate(parts: Part[]): Promise<Result> {
-  if (process.env.VISION_BASE_URL && process.env.VISION_API_KEY) return openAICompatible(parts);
+  // VISION_API_KEY alone switches to BytePlus (base URL + model baked above).
+  if (process.env.VISION_API_KEY) return openAICompatible(parts);
   if (process.env.GEMINI_API_KEY) return gemini(parts);
-  return { error: "No AI configured — set VISION_BASE_URL+VISION_API_KEY (any OpenAI-compatible provider) or GEMINI_API_KEY." };
+  return { error: "No AI configured — set VISION_API_KEY (BytePlus) or GEMINI_API_KEY." };
 }
 
 // Back-compat alias for existing callers.
