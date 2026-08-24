@@ -20,6 +20,7 @@ create table if not exists transactions (
   life_area text default 'money',
   source text not null default 'manual',    -- manual | email | import
   occurred_on date not null default current_date,
+  occurred_time time,                 -- optional clock time (TnG import captures this for dedup)
   created_at timestamptz default now(),
   deleted_at timestamptz              -- soft delete: set = hidden + balance reversed; restorable
 );
@@ -150,6 +151,7 @@ alter table passkeys enable row level security;
 create index if not exists idx_transactions_occurred_on on transactions (occurred_on);
 create index if not exists idx_transactions_account     on transactions (account_id);
 create index if not exists idx_reminders_due            on reminders (due_date) where done = false;
+create index if not exists idx_tx_dedup on transactions (amount, occurred_on, occurred_time) where deleted_at is null;
 
 -- Defense-in-depth: lock every table to server-side (service_role) access only.
 alter table accounts     enable row level security;

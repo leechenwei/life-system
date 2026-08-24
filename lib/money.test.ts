@@ -1,6 +1,50 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { signedAmount, planMath, reduceTxStats, aggregateAnalytics, evalAmountExpr } from "./money.ts";
+import { signedAmount, planMath, reduceTxStats, aggregateAnalytics, evalAmountExpr, monthBreakdown, parseTngReply, tngKey } from "./money.ts";
+
+test("monthBreakdown: categories %, daily, accounts, merchants, income split", () => {
+  const rows = [
+    { amount: -50, occurred_on: "2026-07-02", category: "Food", note: "Grab", accountName: "TnG" },
+    { amount: -30, occurred_on: "2026-07-02", category: "Food", note: "Grab", accountName: "TnG" },
+    { amount: -20, occurred_on: "2026-07-10", category: "Transport", note: "MRT", accountName: "TnG" },
+    { amount: 3000, occurred_on: "2026-07-01", category: "Salary", note: "Payslip", accountName: "Public Bank" },
+    { amount: 100, occurred_on: "2026-07-05", category: "Gift", note: "Angpow", accountName: "Public Bank" },
+    { amount: -500, occurred_on: "2026-07-03", category: "Transfer", note: "to TnG", accountName: "Public Bank" }, // excluded
+  ];
+  const b = monthBreakdown(rows, "2026-07");
+  assert.equal(b.totalSpend, 100);
+  assert.equal(b.totalIncome, 3100);
+  assert.equal(b.net, 3000);
+  assert.equal(b.daily.length, 31);
+  assert.equal(b.daily[1].spend, 80);   // day 2 = 50+30
+  assert.equal(b.daily[9].spend, 20);   // day 10
+  assert.deepEqual(b.categories[0], { category: "Food", total: 80, count: 2, pct: 80 });
+  assert.equal(b.accounts.find((a) => a.name === "TnG")?.spend, 100);
+  assert.equal(b.accounts.find((a) => a.name === "Public Bank")?.income, 3100);
+  assert.equal(b.topMerchants[0].name, "Grab");
+  assert.equal(b.income.salary, 3000);
+  assert.equal(b.income.other, 100);
+});
+
+test("parseTngReply: array of signed rows -> abs amount + kind, junk skipped", () => {
+  const txt = `Here:\n\`\`\`json
+[{"amount":-5.00,"merchant":"Starbucks","date":"2026-07-15","time":"09:14"},
+ {"amount":-12.5,"merchant":"Grab","date":"2026-07-15","time":"12:30:00"},
+ {"amount":50,"merchant":"Reload","date":"2026-07-15","time":"08:00","kind":"income"},
+ {"amount":0,"merchant":"bad"}]\`\`\``;
+  const items = parseTngReply(txt);
+  assert.equal(items.length, 3);
+  assert.deepEqual(items[0], { amount: 5, kind: "spend", merchant: "Starbucks", date: "2026-07-15", time: "09:14" });
+  assert.equal(items[1].time, "12:30");  // seconds trimmed
+  assert.equal(items[2].kind, "income");
+  assert.equal(parseTngReply("no array here").length, 0);
+});
+
+test("tngKey: stable dedup key on amount+date+time", () => {
+  assert.equal(tngKey(-5, "2026-07-15", "09:14"), "5.00|2026-07-15|09:14");
+  assert.equal(tngKey(5, "2026-07-15", "09:14:33"), "5.00|2026-07-15|09:14");
+  assert.notEqual(tngKey(5, "2026-07-15", "09:14"), tngKey(5, "2026-07-15", "09:15"));
+});
 
 test("evalAmountExpr: arithmetic, aliases, junk rejection", () => {
   assert.equal(evalAmountExpr("12+7.5"), 19.5);

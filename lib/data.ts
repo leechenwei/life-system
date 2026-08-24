@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { db } from "./supabase";
-import { planMath, reduceTxStats, aggregateAnalytics } from "./money";
+import { planMath, reduceTxStats, aggregateAnalytics, monthBreakdown, tngKey } from "./money";
 
 export type Account = {
   id: string; name: string; type: string; balance: number; currency: string;
@@ -144,6 +144,35 @@ export const getTransactionsForMonth = cache(async (ym: string): Promise<RecentT
     .order("created_at", { ascending: false });
   return (data ?? []) as unknown as RecentTx[];
 });
+
+// Detailed breakdown for the Stats page for a given month.
+export const getMonthBreakdown = cache(async (ym: string) => {
+  const rows = await getTransactionsForMonth(ym);
+  return monthBreakdown(
+    rows.map((r) => ({
+      amount: r.amount, occurred_on: r.occurred_on,
+      category: r.category, note: r.note, accountName: r.accounts?.name ?? null,
+    })),
+    ym,
+  );
+});
+
+// Dedup keys (amount|date|time) for existing non-deleted transactions on the
+// given dates — used by the TnG importer to auto-skip already-imported rows.
+export async function getExistingTxKeys(dates: string[]): Promise<Set<string>> {
+  const uniq = [...new Set(dates.filter(Boolean))];
+  if (uniq.length === 0) return new Set();
+  const { data } = await db()
+    .from("transactions")
+    .select("amount, occurred_on, occurred_time")
+    .is("deleted_at", null)
+    .in("occurred_on", uniq);
+  const keys = new Set<string>();
+  for (const r of data ?? []) {
+    keys.add(tngKey(Number(r.amount), r.occurred_on as string, (r.occurred_time as string) ?? null));
+  }
+  return keys;
+}
 
 // Soft-deleted transactions from the last 7 days — restorable from Home.
 export const getRecentlyDeleted = cache(async (limit = 5): Promise<RecentTx[]> => {

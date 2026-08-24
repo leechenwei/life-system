@@ -1,43 +1,75 @@
-// Single Gemini REST helper shared by the Advisor and receipt scanner.
-// Tries models newest-first: free-tier quota moves to newer models over time,
-// so a 429/404 on one model falls through to the next instead of failing.
-const MODELS = [
-  process.env.GEMINI_MODEL, // optional override, tried first
+// Provider-agnostic vision/text helper shared by Advisor, receipt scan, TnG import.
+//
+// Two backends, chosen by env:
+//   1. OpenAI-compatible (BytePlus/Doubao, Alibaba Qwen-VL, OpenAI, …) when
+//      VISION_BASE_URL + VISION_API_KEY are set. Just set 3 Vercel env vars to
+//      switch provider — no code change:
+//        VISION_BASE_URL  e.g. https://ark.ap-southeast.bytepluses.com/api/v3
+//        VISION_API_KEY   your provider key
+//        VISION_MODEL     the vision model id from that provider's console
+//   2. Gemini native REST (default) when GEMINI_API_KEY is set.
+
+type Part = { text: string } | { inline_data: { mime_type: string; data: string } };
+type Result = { text: string } | { error: string };
+
+const GEMINI_MODELS = [
+  process.env.GEMINI_MODEL,
   "gemini-2.5-flash",
   "gemini-flash-latest",
   "gemini-2.0-flash",
 ].filter(Boolean) as string[];
 
-type Part = { text: string } | { inline_data: { mime_type: string; data: string } };
+async function openAICompatible(parts: Part[]): Promise<Result> {
+  const base = process.env.VISION_BASE_URL!.replace(/\/$/, "");
+  const key = process.env.VISION_API_KEY!;
+  const model = process.env.VISION_MODEL;
+  if (!model) return { error: "VISION_MODEL not set (the vision model id from your provider's console)." };
 
-export async function geminiGenerate(parts: Part[]): Promise<{ text: string } | { error: string }> {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) {
-    return { error: "No GEMINI_API_KEY set — add a free key from aistudio.google.com to .env.local (and Vercel)." };
+  const content = parts.map((p) =>
+    "text" in p
+      ? { type: "text", text: p.text }
+      : { type: "image_url", image_url: { url: `data:${p.inline_data.mime_type};base64,${p.inline_data.data}` } },
+  );
+  const res = await fetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model, messages: [{ role: "user", content }] }),
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    return { error: `AI request failed (${res.status}) from ${base}. Check VISION_API_KEY / VISION_MODEL / quota.` };
   }
+  const data = await res.json();
+  const text = data?.choices?.[0]?.message?.content;
+  return typeof text === "string" && text.trim() ? { text: text.trim() } : { error: "Empty AI response." };
+}
+
+async function gemini(parts: Part[]): Promise<Result> {
+  const key = process.env.GEMINI_API_KEY!;
   let lastStatus = 0;
-  for (const model of MODELS) {
+  for (const model of GEMINI_MODELS) {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contents: [{ parts }] }),
-        cache: "no-store",
-      },
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contents: [{ parts }] }), cache: "no-store" },
     );
     if (res.ok) {
       const data = await res.json();
       const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (text) return { text: text.trim() };
-      lastStatus = 200; // ok but empty — try next model
+      lastStatus = 200;
       continue;
     }
     lastStatus = res.status;
-    // 429 (quota) / 404 (model gone) -> try the next model; anything else is fatal.
     if (res.status !== 429 && res.status !== 404) break;
   }
-  return {
-    error: `AI request failed (${lastStatus}) on all models [${MODELS.join(", ")}]. Check GEMINI_API_KEY quota at aistudio.google.com.`,
-  };
+  return { error: `AI request failed (${lastStatus}) on all Gemini models. Check GEMINI_API_KEY quota.` };
 }
+
+export async function visionGenerate(parts: Part[]): Promise<Result> {
+  if (process.env.VISION_BASE_URL && process.env.VISION_API_KEY) return openAICompatible(parts);
+  if (process.env.GEMINI_API_KEY) return gemini(parts);
+  return { error: "No AI configured — set VISION_BASE_URL+VISION_API_KEY (any OpenAI-compatible provider) or GEMINI_API_KEY." };
+}
+
+// Back-compat alias for existing callers.
+export const geminiGenerate = visionGenerate;

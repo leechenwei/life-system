@@ -109,6 +109,100 @@ export function aggregateAnalytics(rows: TxRow[], today: string, monthsBack = 6)
   return { months, categories };
 }
 
+export type BreakdownRow = {
+  amount: number | string; occurred_on: string;
+  category?: string | null; note?: string | null; accountName?: string | null;
+};
+
+// Detailed single-month breakdown for the Stats page. rows are already scoped
+// to `ym` (YYYY-MM). Transfers excluded. Pure + tested.
+export function monthBreakdown(rows: BreakdownRow[], ym: string) {
+  const days = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate();
+  const daily = Array.from({ length: days }, (_, i) => ({ day: i + 1, spend: 0 }));
+  const cat = new Map<string, { total: number; count: number }>();
+  const acct = new Map<string, { spend: number; income: number }>();
+  const merch = new Map<string, { total: number; count: number }>();
+  let totalSpend = 0, totalIncome = 0, salaryIncome = 0;
+
+  for (const r of rows) {
+    if (isTransfer(r as TxRow)) continue;
+    const a = Number(r.amount);
+    const acctName = r.accountName || "—";
+    const ac = acct.get(acctName) || { spend: 0, income: 0 };
+    if (a < 0) {
+      const s = -a;
+      totalSpend += s;
+      const d = Number(r.occurred_on.slice(8, 10));
+      if (d >= 1 && d <= days) daily[d - 1].spend += s;
+      const c = r.category || "Uncategorized";
+      const cc = cat.get(c) || { total: 0, count: 0 }; cc.total += s; cc.count++; cat.set(c, cc);
+      const mName = (r.note || r.category || "Other").trim();
+      const mm = merch.get(mName) || { total: 0, count: 0 }; mm.total += s; mm.count++; merch.set(mName, mm);
+      ac.spend += s;
+    } else if (a > 0) {
+      totalIncome += a;
+      if ((r.category || "").toLowerCase() === "salary") salaryIncome += a;
+      ac.income += a;
+    }
+    acct.set(acctName, ac);
+  }
+
+  const categories = [...cat.entries()]
+    .map(([category, v]) => ({ category, total: v.total, count: v.count, pct: totalSpend ? (v.total / totalSpend) * 100 : 0 }))
+    .sort((a, b) => b.total - a.total);
+  const accounts = [...acct.entries()]
+    .map(([name, v]) => ({ name, spend: v.spend, income: v.income }))
+    .sort((a, b) => b.spend - a.spend);
+  const topMerchants = [...merch.entries()]
+    .map(([name, v]) => ({ name, total: v.total, count: v.count }))
+    .sort((a, b) => b.total - a.total).slice(0, 8);
+  return {
+    totalSpend, totalIncome, net: totalIncome - totalSpend,
+    daily, categories, accounts, topMerchants,
+    income: { salary: salaryIncome, other: totalIncome - salaryIncome },
+  };
+}
+
+export type TngItem = {
+  amount: number;                 // always positive; kind carries direction
+  kind: "spend" | "income";
+  merchant: string | null;
+  date: string | null;            // YYYY-MM-DD
+  time: string | null;            // HH:MM
+};
+
+// Parse Gemini's JSON-array reply for a TnG history screenshot. Pure + tested.
+export function parseTngReply(text: string): TngItem[] {
+  const m = text.match(/\[[\s\S]*\]/);
+  if (!m) return [];
+  let arr: unknown;
+  try { arr = JSON.parse(m[0]); } catch { return []; }
+  if (!Array.isArray(arr)) return [];
+  const out: TngItem[] = [];
+  for (const raw of arr) {
+    const it = raw as Record<string, unknown>;
+    const amt = Number(it.amount);
+    if (!isFinite(amt) || amt === 0) continue;
+    const kind: "spend" | "income" =
+      amt < 0 ? "spend" : it.kind === "income" ? "income" : it.kind === "spend" ? "spend" : "income";
+    const date = typeof it.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(it.date) ? it.date : null;
+    const timeStr = typeof it.time === "string" && /^\d{2}:\d{2}/.test(it.time) ? it.time.slice(0, 5) : null;
+    out.push({
+      amount: Math.abs(amt),
+      kind,
+      merchant: typeof it.merchant === "string" && it.merchant.trim() ? it.merchant.trim() : null,
+      date,
+      time: timeStr,
+    });
+  }
+  return out;
+}
+
+// Dedup key: same absolute amount + same day + same time = same transaction.
+export function tngKey(amount: number, date: string | null, time: string | null): string {
+  return `${Math.abs(Number(amount)).toFixed(2)}|${date ?? ""}|${(time ?? "").slice(0, 5)}`;
+}
+
 // The Plan brain's rule: buffer = months × avg spend; anything above it is surplus.
 export function planMath(emergencyFund: number, avgSpend: number, bufferMonths: number) {
   const target = bufferMonths * avgSpend;
