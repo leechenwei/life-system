@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { signedAmount, planMath, reduceTxStats, aggregateAnalytics, evalAmountExpr, monthBreakdown, parseTngReply, tngKey } from "./money.ts";
+import { signedAmount, planMath, reduceTxStats, aggregateAnalytics, evalAmountExpr, monthBreakdown, parseTngReply, tngKey, dateAmtKey } from "./money.ts";
+
+test("dateAmtKey: loose amount+date match (ignores time)", () => {
+  assert.equal(dateAmtKey(-5, "2026-07-19"), "5.00|2026-07-19");
+  assert.equal(dateAmtKey(5, "2026-07-19"), dateAmtKey(-5, "2026-07-19"));
+  assert.notEqual(dateAmtKey(5, "2026-07-19"), dateAmtKey(5, "2026-07-20"));
+});
 
 test("monthBreakdown: categories %, daily, accounts, merchants, income split", () => {
   const rows = [

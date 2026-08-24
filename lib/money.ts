@@ -198,9 +198,15 @@ export function parseTngReply(text: string): TngItem[] {
   return out;
 }
 
-// Dedup key: same absolute amount + same day + same time = same transaction.
+// Strict dedup key: same absolute amount + same day + same time.
 export function tngKey(amount: number, date: string | null, time: string | null): string {
   return `${Math.abs(Number(amount)).toFixed(2)}|${date ?? ""}|${(time ?? "").slice(0, 5)}`;
+}
+
+// Loose dedup key: same absolute amount + same day (no time). Used to catch
+// transactions logged manually WITHOUT a time before a TnG import adds the time.
+export function dateAmtKey(amount: number, date: string | null): string {
+  return `${Math.abs(Number(amount)).toFixed(2)}|${date ?? ""}`;
 }
 
 // The Plan brain's rule: buffer = months × avg spend; anything above it is surplus.

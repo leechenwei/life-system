@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { db } from "./supabase";
-import { planMath, reduceTxStats, aggregateAnalytics, monthBreakdown, tngKey } from "./money";
+import { planMath, reduceTxStats, aggregateAnalytics, monthBreakdown, tngKey, dateAmtKey } from "./money";
 
 export type Account = {
   id: string; name: string; type: string; balance: number; currency: string;
@@ -157,21 +157,26 @@ export const getMonthBreakdown = cache(async (ym: string) => {
   );
 });
 
-// Dedup keys (amount|date|time) for existing non-deleted transactions on the
-// given dates — used by the TnG importer to auto-skip already-imported rows.
-export async function getExistingTxKeys(dates: string[]): Promise<Set<string>> {
+// Dedup keys for existing non-deleted transactions on the given dates.
+//  - exact: amount|date|time (catches re-imported TnG rows)
+//  - loose: amount|date, built ONLY from rows that have no time (manual/legacy
+//    entries) — catches transactions you logged manually before importing.
+export async function getExistingTxKeys(dates: string[]): Promise<{ exact: Set<string>; loose: Set<string> }> {
   const uniq = [...new Set(dates.filter(Boolean))];
-  if (uniq.length === 0) return new Set();
+  if (uniq.length === 0) return { exact: new Set(), loose: new Set() };
   const { data } = await db()
     .from("transactions")
     .select("amount, occurred_on, occurred_time")
     .is("deleted_at", null)
     .in("occurred_on", uniq);
-  const keys = new Set<string>();
+  const exact = new Set<string>();
+  const loose = new Set<string>();
   for (const r of data ?? []) {
-    keys.add(tngKey(Number(r.amount), r.occurred_on as string, (r.occurred_time as string) ?? null));
+    const time = (r.occurred_time as string) ?? null;
+    exact.add(tngKey(Number(r.amount), r.occurred_on as string, time));
+    if (!time) loose.add(dateAmtKey(Number(r.amount), r.occurred_on as string));
   }
-  return keys;
+  return { exact, loose };
 }
 
 // Soft-deleted transactions from the last 7 days — restorable from Home.

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/supabase";
 import { scanTngHistory } from "@/lib/tng";
 import { getExistingTxKeys } from "@/lib/data";
-import { tngKey, type TngItem } from "@/lib/money";
+import { tngKey, dateAmtKey, type TngItem } from "@/lib/money";
 
 export type ScannedItem = TngItem & { isDup: boolean };
 
@@ -16,8 +16,9 @@ export async function scanTng(form: FormData): Promise<{ items: ScannedItem[] } 
   const res = await scanTngHistory(await file.arrayBuffer(), file.type || "image/jpeg");
   if ("error" in res) return res;
   if (res.length === 0) return { error: "Couldn't read any transactions — try a clearer, less zoomed screenshot." };
-  const keys = await getExistingTxKeys(res.map((i) => i.date).filter(Boolean) as string[]);
-  return { items: res.map((i) => ({ ...i, isDup: keys.has(tngKey(i.amount, i.date, i.time)) })) };
+  const { exact, loose } = await getExistingTxKeys(res.map((i) => i.date).filter(Boolean) as string[]);
+  const isDup = (i: TngItem) => exact.has(tngKey(i.amount, i.date, i.time)) || loose.has(dateAmtKey(i.amount, i.date));
+  return { items: res.map((i) => ({ ...i, isDup: isDup(i) })) };
 }
 
 // Import the selected rows as transactions (with a fresh dedup pass).
@@ -28,15 +29,15 @@ export async function importTng(form: FormData): Promise<{ imported: number; ski
   if (!Array.isArray(items) || items.length === 0) return { error: "Nothing selected." };
 
   const supabase = db();
-  const keys = await getExistingTxKeys(items.map((i) => i.date).filter(Boolean) as string[]);
+  const { exact, loose } = await getExistingTxKeys(items.map((i) => i.date).filter(Boolean) as string[]);
   const today = new Date().toISOString().slice(0, 10);
   const rows: Record<string, unknown>[] = [];
   let imported = 0, skipped = 0, delta = 0;
 
   for (const it of items) {
     const k = tngKey(it.amount, it.date, it.time);
-    if (keys.has(k)) { skipped++; continue; } // already exists or dup within batch
-    keys.add(k);
+    if (exact.has(k) || loose.has(dateAmtKey(it.amount, it.date))) { skipped++; continue; }
+    exact.add(k); // within-batch exact dedup (don't touch loose — allow same-day repeats)
     const amt = it.kind === "income" ? Math.abs(it.amount) : -Math.abs(it.amount);
     rows.push({
       amount: amt, account_id: accountId,
