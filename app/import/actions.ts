@@ -8,7 +8,7 @@ import { tngKey, dateAmtKey, type TngItem } from "@/lib/money";
 
 export type ScannedItem = TngItem & { isDup: boolean };
 
-// OCR a TnG history screenshot, then flag rows that already exist (dedup).
+// OCR a transaction-history screenshot (any app), then flag rows that already exist (dedup).
 export async function scanTng(form: FormData): Promise<{ items: ScannedItem[] } | { error: string }> {
   const file = form.get("image");
   if (!(file instanceof File) || file.size === 0) return { error: "No image received." };
@@ -42,7 +42,7 @@ export async function importTng(form: FormData): Promise<{ imported: number; ski
     rows.push({
       amount: amt, account_id: accountId,
       category: it.category?.trim() ? it.category.trim() : null,
-      note: it.merchant || "TnG", life_area: "money", source: "tng",
+      note: it.merchant || "Imported", life_area: "money", source: "import",
       occurred_on: it.date || today, occurred_time: it.time || null,
     });
     delta += amt; imported++;

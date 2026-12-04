@@ -58,7 +58,7 @@ export default function TngImport({ accounts, categories }: { accounts: Acct[]; 
   return (
     <div className="flex flex-col gap-3">
       <select value={accountId} onChange={(e) => setAccountId(e.target.value)} className="rounded-xl border p-3 text-sm">
-        <option value="">— which account? (usually TnG eWallet) —</option>
+        <option value="">— which account is this history from? —</option>
         {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.type})</option>)}
       </select>
 
@@ -67,7 +67,7 @@ export default function TngImport({ accounts, categories }: { accounts: Acct[]; 
           {busy ? (
             <><span className="h-5 w-5 animate-spin rounded-full border-2 border-neutral-400 border-t-transparent" /> Reading…</>
           ) : (
-            <><span className="text-2xl">📷</span> Upload TnG history screenshot</>
+            <><span className="text-2xl">📷</span> Upload history screenshot</>
           )}
           <input type="file" accept="image/*" className="hidden" onChange={(e) => onPick(e.target.files?.[0])} />
         </label>

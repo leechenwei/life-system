@@ -8,9 +8,9 @@ export default async function ImportPage() {
   return (
     <main className="flex flex-col gap-4 p-4">
       <div>
-        <h1 className="pt-2 text-xl font-semibold">Import from TnG history</h1>
+        <h1 className="pt-2 text-xl font-semibold">Import from transaction history</h1>
         <p className="text-sm text-neutral-500">
-          Screenshot your Touch &apos;n Go transaction history, upload it, tick what to add.
+          Screenshot the history list from any app (TnG, bank, card, Grab…), upload it, tick what to add.
           Already-imported rows are detected and skipped.
         </p>
       </div>
